@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SJP2CD - PDF SOP Management System</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    
+    <style>
+        :root {
+            --midnight-blue: #191970;
+            --gold: #D4AF37;
+            --slate-gray: #708090;
+            --white: #ffffff;
+        }
+
+        body { font-family: 'Segoe UI', Arial, sans-serif; background-color: #f4f4f9; margin: 0; color: #333; }
+        header { background-color: var(--midnight-blue); color: var(--gold); padding: 2rem; text-align: center; border-bottom: 4px solid var(--gold); }
+        .container { max-width: 1300px; margin: 2rem auto; padding: 0 1rem; }
+        
+        #upload-zone { border: 3px dashed var(--slate-gray); border-radius: 15px; padding: 3rem; text-align: center; background: white; cursor: pointer; transition: 0.3s; }
+        #upload-zone.dragover { border-color: var(--gold); background-color: rgba(212, 175, 55, 0.1); }
+        
+        .controls { margin: 2rem 0; display: flex; justify-content: space-between; align-items: center; }
+        .stats-bar { background: var(--white); padding: 10px 15px; border-radius: 5px; margin-bottom: 1rem; font-weight: bold; color: var(--midnight-blue); border-left: 5px solid var(--gold); box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        
+        input[type="text"] { padding: 0.8rem; width: 350px; border: 1px solid var(--slate-gray); border-radius: 5px; }
+        
+        .btn { padding: 0.8rem 1.5rem; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        .btn-gold { background-color: var(--gold); color: white; }
+        .btn-blue { background-color: var(--midnight-blue); color: white; }
+        .btn:disabled { background-color: #ccc; cursor: not-allowed; }
+
+        table { width: 100%; border-collapse: collapse; background: white; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        th { background-color: var(--midnight-blue); color: var(--gold); padding: 1rem; text-align: left; }
+        td { padding: 1rem; border-bottom: 1px solid #ddd; }
+
+        #loading-overlay { 
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; 
+            background: rgba(0,0,0,0.7); z-index: 2000; text-align: center;
+        }
+        .loader-content { background: white; width: 300px; margin: 15% auto; padding: 2rem; border-radius: 10px; }
+        .spinner {
+            border: 6px solid #f3f3f3; border-top: 6px solid var(--gold);
+            border-radius: 50%; width: 50px; height: 50px;
+            animation: spin 1s linear infinite; margin: 0 auto 15px;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* Modal & Editing Styles */
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 1000; }
+        .modal-content { background: white; width: 70%; margin: 3% auto; padding: 2rem; border-radius: 10px; max-height: 85vh; overflow-y: auto; }
+        .field-group { margin-bottom: 12px; border-bottom: 1px solid #eee; padding-bottom: 8px; }
+        .field-label { font-weight: bold; color: var(--midnight-blue); font-size: 0.85rem; display: block; margin-bottom: 4px; }
+        
+        .edit-input { 
+            width: 100%; 
+            padding: 8px; 
+            border: 1px solid #ccc; 
+            border-radius: 4px; 
+            font-family: inherit; 
+            font-size: 14px;
+            box-sizing: border-box;
+        }
+        textarea.edit-input { min-height: 80px; resize: vertical; }
+        .modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; border-top: 1px solid #eee; padding-top: 15px; }
+    </style>
+</head>
+<body>
+
+<div id="loading-overlay">
+    <div class="loader-content">
+        <div class="spinner"></div>
+        <p id="loading-text" style="font-weight: bold; color: var(--midnight-blue);">Generating PDF...</p>
+    </div>
+</div>
+
+<header>
+    <h1>St. John Paul II College of Davao</h1>
+    <p>Ad Astra 2024 - Graduate SOP Manager (PDF Edition)</p>
+</header>
+
+<div class="container">
+    <div id="upload-zone">
+        <p>Drag & Drop Graduation Excel file or click to browse</p>
+        <input type="file" id="fileInput" hidden accept=".xlsx, .xls, .csv">
+    </div>
+
+    <div class="controls">
+        <input type="text" id="searchInput" placeholder="Search by name or course...">
+        <button id="downloadAll" class="btn btn-blue" disabled>Download All (ZIP)</button>
+    </div>
+
+    <div id="statsBar" class="stats-bar" style="display: none;">
+        Total Students: <span id="currentCount">0</span> / <span id="totalCount">0</span>
+    </div>
+
+    <table id="previewTable">
+        <thead>
+            <tr>
+                <th>Last Name</th>
+                <th>First Name</th>
+                <th>Middle Name</th>
+                <th>Course</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+    </table>
+</div>
+
+<div id="crossCheckModal" class="modal">
+    <div class="modal-content">
+        <h2 id="modalTitle" style="color: var(--midnight-blue); border-bottom: 2px solid var(--gold); margin-top: 0;"></h2>
+        <div id="modalData"></div>
+        <div class="modal-footer">
+            <button id="editBtn" class="btn btn-gold" onclick="enableEditing()">Edit Info</button>
+            <button id="saveBtn" class="btn btn-blue" style="display:none;" onclick="saveChanges()">Save Changes</button>
+            <button onclick="closeModal()" class="btn btn-slate" style="background:var(--slate-gray); color:white;">Close</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const { jsPDF } = window.jspdf;
+    let studentData = [];
+    let currentFilteredData = [];
+    let activeEditId = null;
+
+    const uploadZone = document.getElementById('upload-zone');
+    const fileInput = document.getElementById('fileInput');
+    const loader = document.getElementById('loading-overlay');
+    const loadingText = document.getElementById('loading-text');
+    const statsBar = document.getElementById('statsBar');
+
+    uploadZone.onclick = () => fileInput.click();
+    uploadZone.ondragover = (e) => { e.preventDefault(); uploadZone.classList.add('dragover'); };
+    uploadZone.ondragleave = () => uploadZone.classList.remove('dragover');
+    uploadZone.ondrop = (e) => {
+        e.preventDefault();
+        uploadZone.classList.remove('dragover');
+        handleFile(e.dataTransfer.files[0]);
+    };
+    fileInput.onchange = (e) => handleFile(e.target.files[0]);
+
+    function toggleLoader(show, text = "Generating PDF...") {
+        loadingText.innerText = text;
+        loader.style.display = show ? 'block' : 'none';
+    }
+
+    function formatFullDate(dateVal) {
+        if (!dateVal) return 'N/A';
+        const date = new Date(dateVal);
+        if (isNaN(date.getTime())) return String(dateVal);
+        return date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    }
+
+    function handleFile(file) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            const data = new Uint8Array(e.target.result);
+            const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+            const sheet = workbook.Sheets[workbook.SheetNames[0]];
+            const json = XLSX.utils.sheet_to_json(sheet);
+            const excludedLabels = ["SUBMITTED SOP", "PICTORIAL ATTENDANCE", "GRADUATED", "SUMBITTED SOP"];
+
+            studentData = json.filter(row => {
+                const lastNameValue = String(row['LAST NAME (Ex. DELA CRUZ)'] || '').trim();
+                return lastNameValue !== '' && !excludedLabels.includes(lastNameValue);
+            }).map((row, index) => {
+                const rawMiddle = String(row['MIDDLE NAME (Ex. REYES)'] || '').trim();
+                const isNA = rawMiddle.toUpperCase() === 'N/A' || rawMiddle === '';
+                
+                return {
+                    id: index,
+                    lastName: String(row['LAST NAME (Ex. DELA CRUZ)'] || '').trim(),
+                    firstName: String(row['ckn'] || row['FIRST NAME (Ex. JUAN)'] || row['FIRST NAME'] || '').trim(),
+                    middleName: isNA ? '' : rawMiddle,
+                    nickname: String(row['NICKNAME (Ex. "JAN-JAN")'] || '').trim(),
+                    birthday: formatFullDate(row['BIRTHDATE (Ex. DECEMBER 25, 1999)']),
+                    mobile: String(row['MOBILE NO.'] || '').trim(),
+                    gsuite: String(row['GSUITE ACCOUNT (Ex. juandelacruz@sjp2cd.edu.ph)'] || '').trim(),
+                    course: String(row['COURSE'] || '').trim(),
+                    affiliations: String(row['AFFILIATIONS:'] || 'N/A').trim(),
+                    achievements: String(row['ACHIEVEMENTS:'] || 'N/A').trim(),
+                    memorable: String(row['Most/ Least memorable moment at school'] || 'N/A').trim(),
+                    farewell: String(row['FAREWELL MESSAGE'] || 'N/A').trim()
+                };
+            });
+
+            currentFilteredData = [...studentData];
+            updateStats();
+            renderTable(currentFilteredData);
+            document.getElementById('downloadAll').disabled = false;
+            statsBar.style.display = 'block';
+        };
+        reader.readAsArrayBuffer(file);
+    }
+
+    function updateStats() {
+        document.getElementById('totalCount').innerText = studentData.length;
+        document.getElementById('currentCount').innerText = currentFilteredData.length;
+    }
+
+    function renderTable(data) {
+        const tbody = document.getElementById('tableBody');
+        tbody.innerHTML = '';
+        data.forEach((s) => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${s.lastName}</td>
+                <td>${s.firstName}</td>
+                <td>${s.middleName || '<span style="color:#ccc">---</span>'}</td>
+                <td>${s.course}</td>
+                <td>
+                    <button class="btn btn-gold" onclick="openModal(${s.id})">Check/Edit</button>
+                    <button class="btn btn-blue" onclick="generatePDF(${s.id})">PDF</button>
+                </td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    function openModal(studentId) {
+        activeEditId = studentId;
+        const s = studentData.find(item => item.id === studentId);
+        const mInitial = s.middleName ? ` ${s.middleName.charAt(0)}.` : "";
+        document.getElementById('modalTitle').innerText = `${s.lastName}, ${s.firstName}${mInitial}`.toUpperCase();
+        
+        document.getElementById('editBtn').style.display = 'inline-block';
+        document.getElementById('saveBtn').style.display = 'none';
+        
+        renderModalFields(s, false);
+        document.getElementById('crossCheckModal').style.display = 'block';
+    }
+
+    function renderModalFields(s, isEditable) {
+        const content = document.getElementById('modalData');
+        const fields = [
+            { label: "NICKNAME", key: "nickname", val: s.nickname },
+            { label: "BIRTHDATE", key: "birthday", val: s.birthday },
+            { label: "MOBILE NO.", key: "mobile", val: s.mobile },
+            { label: "GSUITE", key: "gsuite", val: s.gsuite },
+            { label: "COURSE", key: "course", val: s.course },
+            { label: "AFFILIATIONS", key: "affiliations", val: s.affiliations, area: true },
+            { label: "ACHIEVEMENTS", key: "achievements", val: s.achievements, area: true },
+            { label: "MEMORABLE MOMENTS", key: "memorable", val: s.memorable, area: true },
+            { label: "FAREWELL MESSAGE", key: "farewell", val: s.farewell, area: true }
+        ];
+
+        content.innerHTML = fields.map(f => {
+            if(isEditable) {
+                const input = f.area ? 
+                    `<textarea class="edit-input" data-key="${f.key}">${f.val}</textarea>` : 
+                    `<input type="text" class="edit-input" data-key="${f.key}" value="${f.val}">`;
+                return `<div class="field-group"><span class="field-label">${f.label}:</span>${input}</div>`;
+            }
+            return `<div class="field-group"><span class="field-label">${f.label}:</span><div>${f.val}</div></div>`;
+        }).join('');
+    }
+
+    function enableEditing() {
+        const s = studentData.find(item => item.id === activeEditId);
+        renderModalFields(s, true);
+        document.getElementById('editBtn').style.display = 'none';
+        document.getElementById('saveBtn').style.display = 'inline-block';
+    }
+
+    function saveChanges() {
+        const sIndex = studentData.findIndex(item => item.id === activeEditId);
+        const inputs = document.querySelectorAll('.edit-input');
+        
+        inputs.forEach(input => {
+            const key = input.getAttribute('data-key');
+            studentData[sIndex][key] = input.value;
+        });
+
+        // Sync filtered data and refresh table
+        const searchVal = document.getElementById('searchInput').value.toLowerCase();
+        filterData(searchVal);
+        
+        openModal(activeEditId); // Return to view mode
+    }
+
+    function closeModal() { 
+        document.getElementById('crossCheckModal').style.display = 'none'; 
+        activeEditId = null;
+    }
+
+    async function generatePDF(studentId, returnBlob = false) {
+        if(!returnBlob) toggleLoader(true, "Creating PDF...");
+        const s = studentData.find(item => item.id === studentId);
+        const doc = new jsPDF();
+        let cursorY = 20;
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(16);
+
+        const middleInitial = s.middleName ? ` ${s.middleName.trim().charAt(0)}.` : "";
+        const name = `${s.lastName}, ${s.firstName}${middleInitial}`.toUpperCase();
+
+        doc.text(name, 105, cursorY, { align: "center" });
+        cursorY += 15;
+
+        const sections = [
+            { l: "NICKNAME", v: s.nickname }, { l: "BIRTHDATE", v: s.birthday },
+            { l: "MOBILE NO.", v: s.mobile }, { l: "GSUITE", v: s.gsuite },
+            { l: "COURSE", v: s.course }, { l: "AFFILIATIONS", v: s.affiliations },
+            { l: "ACHIEVEMENTS", v: s.achievements }, { l: "MEMORABLE MOMENTS", v: s.memorable },
+            { l: "FAREWELL MESSAGE", v: s.farewell }
+        ];
+
+        doc.setFontSize(10);
+        sections.forEach(sec => {
+            doc.setFont("helvetica", "bold");
+            doc.text(`${sec.l}:`, 20, cursorY);
+            cursorY += 6;
+            doc.setFont("helvetica", "normal");
+            const splitText = doc.splitTextToSize(sec.v || "N/A", 170);
+            doc.text(splitText, 20, cursorY);
+            cursorY += (splitText.length * 5) + 5;
+
+            if(cursorY > 270) { doc.addPage(); cursorY = 20; }
+        });
+
+        doc.setFont("helvetica", "italic");
+        doc.setFontSize(9);
+        doc.text("To God Be All The Glory, Ad Astra Per Aspera", 105, 285, { align: "center" });
+
+        if(returnBlob) return doc.output('blob');
+        
+        const fileName = s.middleName ? `${s.lastName}, ${s.firstName} ${s.middleName}.pdf` : `${s.lastName}, ${s.firstName}.pdf`;
+        doc.save(fileName);
+        toggleLoader(false);
+    }
+
+    document.getElementById('downloadAll').onclick = async () => {
+        toggleLoader(true, "Preparing ZIP...");
+        const zip = new JSZip();
+        for (let i = 0; i < studentData.length; i++) {
+            loadingText.innerText = `Processing ${i+1}/${studentData.length}`;
+            const s = studentData[i];
+            const blob = await generatePDF(s.id, true);
+            const fileName = s.middleName ? `${s.lastName}, ${s.firstName} ${s.middleName}.pdf` : `${s.lastName}, ${s.firstName}.pdf`;
+            zip.file(fileName, blob);
+        }
+        const content = await zip.generateAsync({ type: "blob" });
+        saveAs(content, "Ad_Astra_2024_SOP_PDF_Batch.zip");
+        toggleLoader(false);
+    };
+
+    function filterData(term) {
+        currentFilteredData = studentData.filter(s => 
+            s.lastName.toLowerCase().includes(term) || 
+            s.firstName.toLowerCase().includes(term) ||
+            s.course.toLowerCase().includes(term) ||
+            (s.middleName && s.middleName.toLowerCase().includes(term))
+        );
+        updateStats();
+        renderTable(currentFilteredData);
+    }
+
+    document.getElementById('searchInput').oninput = (e) => {
+        filterData(e.target.value.toLowerCase());
+    };
+</script>
+</body>
+</html>
